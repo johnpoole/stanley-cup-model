@@ -1,0 +1,58 @@
+name: Publish Cup odds page
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 11 * * *"   # every day at 11:00 UTC, after the night's games
+  workflow_dispatch:         # "Run workflow" button
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install numpy requests
+      - name: Restore cached NHL data (past seasons don't change)
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: nhl-data-${{ github.run_id }}
+          restore-keys: nhl-data-
+      - name: Fetch games and EDGE tracking stats
+        run: |
+          python -m cupodds fetch --seasons 13
+          python -m cupodds fetch-edge
+      - name: Simulate
+        run: |
+          python -m cupodds --params params.json simulate --model blend --out output/cup_odds.csv
+          python -m cupodds --params params.json simulate --model blend --edge both --edge-weight 60 --out output/cup_odds_edge.csv
+      - name: Build page
+        run: |
+          mkdir -p site
+          python -m cupodds web --no-open --out site/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

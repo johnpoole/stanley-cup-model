@@ -225,6 +225,9 @@ def season_test(teams_by_season, games, records, seasons, fracs, params, grid=SE
             continue
         teams = teams_by_season[season]
         abbrevs = [t.abbrev for t in teams]
+        if len({t.conference for t in teams}) != 2:
+            log(f"  {season}: no two-conference bracket that year, skipped")
+            continue
         for frac in fracs:
             cutoff = checkpoint_date(games, season, frac)
             history, this = as_of(games, season, cutoff)

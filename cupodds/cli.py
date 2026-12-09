@@ -137,6 +137,22 @@ def cmd_simulate(args):
         top = sorted(scores.items(), key=lambda kv: -kv[1])[:5]
         print("  largest boosts (Elo points): " +
               ", ".join(f"{t} {args.edge_weight * z:+.0f}" for t, z in top))
+    params = load_params(args)
+    xg_weight = args.xg_weight if args.xg_weight is not None else \
+        params.get("xg", {}).get("weight", 0.0)
+    if xg_weight:
+        from . import xg
+        import datetime as _dt
+        records = xg.Records(xg.load_moneypuck(args.data_dir))
+        last = max(g.date for g in this if g.is_final) if any(g.is_final for g in this) \
+            else min(g.date for g in this)
+        before = (_dt.date.fromisoformat(last) + _dt.timedelta(days=1)).isoformat()
+        z = records.scores(before, [t.abbrev for t in teams],
+                           params.get("xg", {}).get("half_life_days", 180.0), "xg")
+        rater = xg.RatingBoost(rater, {t: xg_weight * v for t, v in z.items()})
+        top = sorted(z.items(), key=lambda kv: -kv[1])[:5]
+        print(f"xG (MoneyPuck.com): weight {xg_weight:g} Elo points per talent SD; largest: "
+              + ", ".join(f"{t} {xg_weight * v:+.0f}" for t, v in top))
     sim = Simulator(teams, this, rater, season, SimConfig(n_sims=args.sims, seed=args.seed))
     if sim.playoff_games_played:
         print("Warning: playoffs have started. This version re-simulates the playoffs from "
@@ -429,6 +445,9 @@ def main(argv=None):
                    help="Elo points per standard deviation of the EDGE feature at a full season")
     s.add_argument("--edge-scope", choices=["playoffs", "all"], default="playoffs",
                    help="apply the EDGE boost to playoff games only (default) or to all games")
+    s.add_argument("--xg-weight", type=float, default=None,
+                   help="Elo points per talent SD of MoneyPuck 5v5 xG share "
+                        "(default: params xg.weight, else 0)")
     s.add_argument("--out", type=Path, default=Path("output/cup_odds.csv"))
     s.set_defaults(func=cmd_simulate)
 

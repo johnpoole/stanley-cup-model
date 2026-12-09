@@ -278,6 +278,11 @@ class Simulator:
                 p = G.mean(0)
                 # between-group variance minus the binomial noise within a group
                 var = np.maximum(G.var(0, ddof=1) - p * (1 - p) / m, 0.0)
-                half = self.cfg.range_z * np.sqrt(var)
-                ranges[col] = (np.clip(avg[j] - half, 0, 1), np.clip(avg[j] + half, 0, 1))
+                # Build the range on the log-odds scale (delta method) so small chances
+                # get a range that leans upward instead of being cut off at 0.
+                q = np.clip(avg[j], 1e-4, 1 - 1e-4)
+                lo_odds = np.log(q / (1 - q))
+                half = self.cfg.range_z * np.sqrt(var) / (q * (1 - q))
+                ranges[col] = (1 / (1 + np.exp(-(lo_odds - half))),
+                               1 / (1 + np.exp(-(lo_odds + half))))
         return SimResult(self.abbrevs, *avg, ranges=ranges)

@@ -36,14 +36,20 @@ def _get(path: str, session: requests.Session, retries: int = 3) -> dict:
     return {}
 
 
-def fetch_teams(session: requests.Session, date: str | None = None) -> list[Team]:
-    """Teams with their conference and division, from the standings endpoint."""
+def fetch_teams(session: requests.Session, date: str | None = None,
+                conferences: bool = True) -> list[Team]:
+    """Teams with their conference and division, from the standings endpoint.
+
+    In 2020-21 the league used four divisions and no conferences; pass
+    conferences=False for such a season and each team's conference is "".
+    """
     data = _get(f"standings/{date or 'now'}", session)
     teams = []
     for row in data.get("standings", []):
         abbrev = row["teamAbbrev"]["default"]
         name = row.get("teamName", {}).get("default", abbrev)
-        teams.append(Team(abbrev, name, row["conferenceName"], row["divisionName"]))
+        conference = row["conferenceName"] if conferences else ""
+        teams.append(Team(abbrev, name, conference, row["divisionName"]))
     return sorted(teams, key=lambda t: t.abbrev)
 
 
@@ -93,10 +99,16 @@ def save_json(path: Path, teams: list[Team], games: list[Game]) -> None:
     path.write_text(json.dumps(payload, indent=1))
 
 
+# Phoenix became Arizona in 2014, and Arizona's players and staff moved to Utah in 2024.
+# One franchise, so one rating.
+ALIASES = {"PHX": "UTA", "ARI": "UTA"}
+
+
 def load_json(path: Path) -> tuple[list[Team], list[Game]]:
     payload = json.loads(path.read_text())
-    teams = [Team(**t) for t in payload["teams"]]
-    games = [Game(**g) for g in payload["games"]]
+    teams = [Team(**{**t, "abbrev": ALIASES.get(t["abbrev"], t["abbrev"])}) for t in payload["teams"]]
+    games = [Game(**{**g, "home": ALIASES.get(g["home"], g["home"]),
+                     "away": ALIASES.get(g["away"], g["away"])}) for g in payload["games"]]
     return teams, games
 
 
@@ -109,7 +121,10 @@ def fetch_all(seasons: list[int], data_dir: Path, refresh_current: bool = True) 
     session = requests.Session()
     session.headers["User-Agent"] = "cupodds/0.1 (personal research)"
     current_teams = fetch_teams(session)
+    if not current_teams:
+        raise RuntimeError(f"{BASE}/standings/now returned no teams; cannot fetch")
     abbrevs = [t.abbrev for t in current_teams]
+    season_info = {s["id"]: s for s in _get("standings-season", session)["seasons"]}
     latest = max(seasons)
     for season in sorted(seasons):
         path = data_dir / f"season_{season}.json"
@@ -119,12 +134,14 @@ def fetch_all(seasons: list[int], data_dir: Path, refresh_current: bool = True) 
         if season == latest:
             teams = current_teams
         else:
-            # Standings at the end of that regular season give that year's alignment.
-            end_year = season % 10000
-            try:
-                teams = fetch_teams(session, f"{end_year}-04-10")
-            except Exception:
-                teams = current_teams
+            # Standings on the last day of that regular season give that year's alignment.
+            if season not in season_info:
+                raise RuntimeError(f"{BASE}/standings-season has no entry for season {season}")
+            info = season_info[season]
+            teams = fetch_teams(session, info["standingsEnd"], info["conferencesInUse"])
+            if not teams:
+                raise RuntimeError(f"{BASE}/standings/{info['standingsEnd']} returned no teams "
+                                   f"for season {season}")
         season_abbrevs = sorted(set(abbrevs) | {t.abbrev for t in teams})
         games = fetch_season_games(season, season_abbrevs, session)
         save_json(path, teams, games)

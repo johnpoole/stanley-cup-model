@@ -1,0 +1,17 @@
+{
+  "elo": {
+    "k": 8,
+    "home_ice": 30,
+    "playoff_home_ice": 30,
+    "season_carryover": 0.6,
+    "extra_time_result": 1.0,
+    "rating_sd": 25.0
+  },
+  "poisson": {
+    "half_life_days": 180,
+    "prior_sd": 0.2
+  },
+  "blend": {
+    "weight_poisson": 0.1
+  }
+}

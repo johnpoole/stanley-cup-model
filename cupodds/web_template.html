@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stanley Cup odds</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f7f7f5;
+  --surface-1: #ffffff;
+  --border: #e3e3e0;
+  --grid: #ececea;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --seq: #cce3fd,#9dc8f7,#6aabf1,#338ced,#2370cd,#1757ac,#0e3d7e;
+  --tip-bg: #191919;
+  --tip-text: #efefef;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2e2e2e;
+    --grid: #2a2a2a;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --seq: #1e2a3a,#0e3d7e,#0f4a96,#1757ac,#2370cd,#338ced,#84b9f3;
+    --tip-bg: #efefef;
+    --tip-text: #191919;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --border: #2e2e2e;
+  --grid: #2a2a2a;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --seq: #1e2a3a,#0e3d7e,#0f4a96,#1757ac,#2370cd,#338ced,#84b9f3;
+  --tip-bg: #efefef;
+  --tip-text: #191919;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--surface-0); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 28px 20px 48px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; }
+header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+h1 { font-size: 24px; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 22px 0 18px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .k { font-size: 12px; color: var(--text-secondary); }
+.tile .v { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .n { font-size: 13px; color: var(--text-secondary); }
+.controls { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin: 6px 0 14px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.seg button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--text-secondary); padding: 6px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+.seg button:disabled { opacity: .4; cursor: not-allowed; }
+.lbl { font-size: 12px; color: var(--text-secondary); margin-right: 6px; }
+.theme { font: inherit; font-size: 13px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); color: var(--text-secondary); padding: 6px 10px; cursor: pointer; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.card .sub { margin-bottom: 10px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.tick-sw { width: 2px; height: 12px; background: var(--text-primary); display: inline-block; }
+svg text { fill: var(--text-primary); font-size: 12px; }
+svg .muted { fill: var(--text-secondary); }
+.axis path, .axis line { stroke: var(--grid); }
+.axis text { fill: var(--text-secondary); font-size: 11px; }
+.tip { position: fixed; pointer-events: none; background: var(--tip-bg); color: var(--tip-text); padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; opacity: 0; transition: opacity .08s; z-index: 10; min-width: 160px; }
+.tip b { font-weight: 600; }
+.tip .row { display: flex; justify-content: space-between; gap: 14px; font-variant-numeric: tabular-nums; }
+.row-hit:hover rect.bg, .row-hit.hl rect.bg { fill: var(--grid); }
+details.about { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; margin: 0 0 14px; font-size: 13px; }
+details.about summary { cursor: pointer; font-weight: 600; }
+details.about p { margin: 8px 0 4px; color: var(--text-secondary); max-width: 860px; }
+details.about p b { color: var(--text-primary); font-weight: 600; }
+footer { color: var(--text-secondary); font-size: 12px; margin-top: 18px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Stanley Cup odds, <span id="season"></span></h1>
+      <div class="sub" id="meta"></div>
+    </div>
+    <button class="theme" id="theme" type="button">Dark mode</button>
+  </header>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="controls">
+    <div><span class="lbl">Forecast</span>
+      <div class="seg" id="src">
+        <button type="button" data-v="default" aria-pressed="true">Default</button>
+        <button type="button" data-v="edge" aria-pressed="false">With tracking data</button>
+      </div>
+    </div>
+    <div><span class="lbl">Teams</span>
+      <div class="seg" id="conf">
+        <button type="button" data-v="all" aria-pressed="true">All</button>
+        <button type="button" data-v="E" aria-pressed="false">East</button>
+        <button type="button" data-v="W" aria-pressed="false">West</button>
+      </div>
+    </div>
+  </div>
+
+  <details class="about" id="about">
+    <summary>What is "tracking data"?</summary>
+    <p>The NHL's <b>EDGE</b> system follows the puck and every player many times a second using cameras and sensors in every arena. From it, this model uses two team stats: the <b>share of even-strength time spent in the attacking zone</b>, and <b>high-danger shots on goal per game</b> (shots from the area right in front of the net).</p>
+    <p>Teams that control play like this have tended to do better in the playoffs than their record alone suggests. Adding these two stats improved the model's playoff predictions in 4 of the last 5 seasons. So the "With tracking data" forecast gives teams with strong numbers a rating boost <b>in playoff games only</b>. Their regular-season projections and playoff chances are unchanged.</p>
+    <p><b>Treat it as experimental.</b> EDGE data only goes back to 2021-22, about 75 playoff series to test on, and this early in the season the numbers are noisier than the model can yet measure, so it may overrate teams with extreme stats. The default forecast, which uses game results only, is the main one.</p>
+  </details>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Chance of winning the Cup</h2>
+      <div class="sub" id="bar-sub">Share of simulated seasons each team wins it all.</div>
+      <div class="legend" id="bar-legend"></div>
+      <div id="bars"></div>
+    </div>
+    <div class="card">
+      <h2>Path to the Cup</h2>
+      <div class="sub">Chance of reaching each stage. Same team order as the left.</div>
+      <div id="heat"></div>
+    </div>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+<div class="tip" id="tip"></div>
+</div>
+
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const STAGES = [["playoffs","Playoffs"],["round2","Round 2"],["conf_final","Conf. final"],["cup_final","Final"],["cup","Cup"]];
+const pct = v => v >= 0.995 ? (v * 100).toFixed(0) + "%" : v < 0.001 ? (v > 0 ? "<0.1%" : "0%") : (v * 100).toFixed(1) + "%";
+const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
+let state = { src: "default", conf: "all" };
+const hasEdge = !!DATA.edge;
+if (!hasEdge) document.querySelector('#src [data-v="edge"]').disabled = true;
+
+document.getElementById("season").textContent = DATA.season_label;
+document.getElementById("meta").textContent =
+  `Updated ${DATA.updated} · ${DATA.games_played} of ${DATA.games_total} regular-season games played · ${DATA.sims} simulations per run`;
+document.getElementById("foot").innerHTML = DATA.footnote;
+
+// theme toggle: overrides the OS setting both ways
+const themeBtn = document.getElementById("theme");
+function curTheme() {
+  const t = document.documentElement.dataset.theme;
+  return t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+function syncThemeBtn() { themeBtn.textContent = curTheme() === "dark" ? "Light mode" : "Dark mode"; }
+themeBtn.onclick = () => { document.documentElement.dataset.theme = curTheme() === "dark" ? "light" : "dark"; syncThemeBtn(); render(); };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { syncThemeBtn(); render(); });
+syncThemeBtn();
+
+for (const id of ["src", "conf"]) {
+  document.getElementById(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b || b.disabled) return;
+    state[id] = b.dataset.v;
+    if (id === "src" && b.dataset.v === "edge") document.getElementById("about").open = true;
+    for (const x of e.currentTarget.querySelectorAll("button")) x.setAttribute("aria-pressed", x === b);
+    render();
+  });
+}
+
+const tip = document.getElementById("tip");
+function showTip(ev, team) {
+  const d = DATA.teams[team], cur = state.src === "edge" ? DATA.edge : DATA.default;
+  const r = cur[team], base = DATA.default[team];
+  let h = `<b>${d.name}</b><div class="row"><span>Points now</span><span>${d.points} in ${d.gp} GP</span></div>`;
+  h += `<div class="row"><span>Projected points</span><span>${r.proj_points.toFixed(1)}</span></div>`;
+  for (const [k, lab] of STAGES) {
+    const extra = state.src === "edge" && k !== "playoffs" ? ` <span style="opacity:.65">(default ${pct(base[k])})</span>` : "";
+    h += `<div class="row"><span>${lab}</span><span>${pct(r[k])}${extra}</span></div>`;
+  }
+  tip.innerHTML = h; tip.style.opacity = 1; moveTip(ev);
+}
+function moveTip(ev) {
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - 14;
+  if (y + hgt > innerHeight - 8) y = ev.clientY - hgt - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.opacity = 0; }
+function highlight(team) { d3.selectAll(".row-hit").classed("hl", d => d === team); }
+
+function render() {
+  const cur = state.src === "edge" ? DATA.edge : DATA.default;
+  const teams = Object.keys(cur)
+    .filter(t => state.conf === "all" || DATA.teams[t].conf === state.conf)
+    .sort((a, b) => cur[b].cup - cur[a].cup || cur[b].proj_points - cur[a].proj_points);
+
+  // tiles
+  const top = teams.slice(0, 3);
+  const fav = teams[0];
+  const tiles = [
+    { k: "Favourite", v: pct(cur[fav].cup), n: DATA.teams[fav].name },
+    ...top.slice(1).map((t, i) => ({ k: i === 0 ? "Next" : "Then", v: pct(cur[t].cup), n: DATA.teams[t].name })),
+    { k: "Everyone else", v: pct(teams.slice(3).reduce((s, t) => s + cur[t].cup, 0)), n: `${teams.length - 3} other teams combined` },
+  ];
+  d3.select("#tiles").selectAll(".tile").data(tiles).join(enter => {
+    const d = enter.append("div").attr("class", "tile");
+    d.append("div").attr("class", "k"); d.append("div").attr("class", "v"); d.append("div").attr("class", "n");
+    return d;
+  }).call(s => { s.select(".k").text(d => d.k); s.select(".v").text(d => d.v); s.select(".n").text(d => d.n); });
+
+  // legend
+  const leg = d3.select("#bar-legend").html("");
+  if (state.src === "edge") {
+    leg.append("span").html(`<i class="sw" style="background:var(--series-2)"></i>With tracking data`);
+    leg.append("span").html(`<i class="tick-sw"></i>Default`);
+  } else leg.html("");
+
+  drawBars(teams, cur);
+  drawHeat(teams, cur);
+}
+
+const ROW = 22;
+function drawBars(teams, cur) {
+  const el = document.getElementById("bars");
+  const W = el.clientWidth, m = { t: 22, r: 46, b: 6, l: 44 };
+  const H = m.t + m.b + teams.length * ROW;
+  const max = d3.max(Object.values(DATA.edge || {}).concat(Object.values(DATA.default)), d => d.cup);
+  const x = d3.scaleLinear().domain([0, Math.max(0.05, max)]).nice().range([m.l, W - m.r]);
+  const y = d3.scaleBand().domain(teams).range([m.t, H - m.b]).paddingInner(0.28);
+  const svg = d3.select(el).html("").append("svg").attr("width", W).attr("height", H).attr("role", "img")
+    .attr("aria-label", "Cup odds by team");
+  svg.append("g").attr("class", "axis").attr("transform", `translate(0,${m.t - 4})`)
+    .call(d3.axisTop(x).ticks(5).tickFormat(d3.format(".0%")).tickSize(-(H - m.t - m.b + 4)))
+    .call(g => g.select(".domain").remove());
+  const color = state.src === "edge" ? css("--series-2") : css("--series-1");
+  const g = svg.append("g").selectAll("g").data(teams).join("g").attr("class", "row-hit")
+    .attr("transform", d => `translate(0,${y(d)})`)
+    .on("mouseenter", (ev, d) => { showTip(ev, d); highlight(d); })
+    .on("mousemove", moveTip).on("mouseleave", () => { hideTip(); highlight(null); });
+  g.append("rect").attr("class", "bg").attr("x", 0).attr("y", -(ROW - y.bandwidth()) / 2)
+    .attr("width", W).attr("height", ROW).attr("fill", "transparent").attr("rx", 4);
+  g.append("text").attr("x", m.l - 8).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("text-anchor", "end").style("font-weight", 600).text(d => d);
+  // bar: rounded data end, square at the baseline
+  g.append("path").attr("fill", color).attr("d", d => {
+    const x0 = x(0), x1 = Math.max(x0 + 1, x(cur[d].cup)), h = y.bandwidth(), r = Math.min(4, x1 - x0, h / 2);
+    return `M${x0},0H${x1 - r}Q${x1},0 ${x1},${r}V${h - r}Q${x1},${h} ${x1 - r},${h}H${x0}Z`;
+  });
+  if (state.src === "edge") {
+    g.append("rect").attr("x", d => x(DATA.default[d].cup) - 1).attr("y", -3).attr("width", 2)
+      .attr("height", y.bandwidth() + 6).attr("fill", css("--text-primary")).attr("stroke", css("--surface-1")).attr("stroke-width", 1);
+  }
+  g.append("text").attr("class", "muted").attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("x", d => Math.max(x(cur[d].cup), state.src === "edge" ? x(DATA.default[d].cup) : 0) + 6)
+    .style("font-variant-numeric", "tabular-nums").text(d => pct(cur[d].cup));
+}
+
+function drawHeat(teams, cur) {
+  const el = document.getElementById("heat");
+  const W = el.clientWidth, m = { t: 22, r: 4, b: 6, l: 44 };
+  const H = m.t + m.b + teams.length * ROW;
+  const x = d3.scaleBand().domain(STAGES.map(s => s[0])).range([m.l, W - m.r]).paddingInner(0.06);
+  const y = d3.scaleBand().domain(teams).range([m.t, H - m.b]).paddingInner(0.12);
+  const ramp = css("--seq").split(",").map(s => s.trim());
+  const col = d3.scaleQuantize().domain([0, 1]).range(ramp);
+  const ink = c => d3.lab(c).l > 58 ? "#191919" : "#ffffff";
+  const svg = d3.select(el).html("").append("svg").attr("width", W).attr("height", H).attr("role", "img")
+    .attr("aria-label", "Chance of reaching each playoff stage");
+  svg.append("g").selectAll("text").data(STAGES).join("text").attr("class", "muted")
+    .attr("x", d => x(d[0]) + x.bandwidth() / 2).attr("y", m.t - 8).attr("text-anchor", "middle")
+    .style("font-size", "11px").text(d => d[1]);
+  const g = svg.append("g").selectAll("g").data(teams).join("g").attr("class", "row-hit")
+    .attr("transform", d => `translate(0,${y(d)})`)
+    .on("mouseenter", (ev, d) => { showTip(ev, d); highlight(d); })
+    .on("mousemove", moveTip).on("mouseleave", () => { hideTip(); highlight(null); });
+  g.append("rect").attr("class", "bg").attr("x", 0).attr("y", -(ROW - y.bandwidth()) / 2)
+    .attr("width", W).attr("height", ROW).attr("fill", "transparent").attr("rx", 4);
+  g.append("text").attr("x", m.l - 8).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("text-anchor", "end").style("font-weight", 600).text(d => d);
+  const cells = g.selectAll("g.c").data(t => STAGES.map(([k]) => ({ t, k, v: cur[t][k] }))).join("g").attr("class", "c")
+    .attr("transform", d => `translate(${x(d.k)},0)`);
+  cells.append("rect").attr("width", x.bandwidth()).attr("height", y.bandwidth()).attr("rx", 3)
+    .attr("fill", d => col(d.v));
+  cells.append("text").attr("x", x.bandwidth() / 2).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("text-anchor", "middle").style("font-size", "11px").style("font-variant-numeric", "tabular-nums")
+    .style("fill", d => ink(col(d.v))).text(d => pct(d.v));
+}
+
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 120); });
+render();
+</script>
+</body>
+</html>

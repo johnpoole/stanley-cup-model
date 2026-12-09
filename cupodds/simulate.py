@@ -1,10 +1,10 @@
 """Monte Carlo simulation of the rest of the regular season and the playoffs.
 
-Everything is vectorised across simulations with numpy, so 20,000 runs of a
-full season take a few seconds.
+Everything is vectorised across simulations with numpy.
 
-Regular season: each remaining game is decided with the Elo win probability.
-A share of games (ot_rate) go past regulation and give the loser one point.
+Regular season: each remaining game is decided with the rater's win
+probability, and goes past regulation (loser gets a point) with the rater's
+OT probability.
 
 Playoffs (current NHL format): in each conference the top 3 of each division
 qualify, plus 2 wild cards. The better division winner plays the second
@@ -12,9 +12,9 @@ wild card, the other plays the first wild card, and 2nd plays 3rd in each
 division. Series are best of seven, 2-2-1-1-1, with home ice to the team
 with the better regular season record.
 
-Uncertainty: Elo ratings are estimates. With rating_sd > 0 each simulation
-draws its own "true" strength for every team around its Elo rating, which
-keeps the odds from being overconfident.
+Uncertainty: ratings are estimates, so each simulation first draws its own
+plausible "true" strength for every team from the rater (see raters.py),
+which keeps the odds from being overconfident.
 """
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .elo import EloModel
 from .models import Game, Team
 
 # Home team of each game in a best-of-seven: True = higher seed is home.
@@ -32,9 +31,8 @@ SERIES_HOME = [True, True, False, False, True, False, True]
 @dataclass
 class SimConfig:
     n_sims: int = 20_000
-    ot_rate: float = 0.23        # share of NHL games decided in OT or a shootout
-    rating_sd: float = 25.0      # per-simulation uncertainty in each team's rating
     seed: int | None = 42
+    chunk: int = 2_000           # simulations per batch (bounds memory use)
 
 
 @dataclass
@@ -81,10 +79,6 @@ def current_standings(teams: list[Team], games: list[Game], season: int):
     return points, reg_wins
 
 
-def _p_win(r_a, r_b, bonus):
-    return 1.0 / (1.0 + 10 ** (-(r_a + bonus - r_b) / 400.0))
-
-
 def series_win_prob(p_hi_home: np.ndarray, p_hi_away: np.ndarray) -> np.ndarray:
     """Probability the higher seed wins a best-of-seven (exact, vectorised).
 
@@ -109,12 +103,13 @@ def series_win_prob(p_hi_home: np.ndarray, p_hi_away: np.ndarray) -> np.ndarray:
 
 
 class Simulator:
-    def __init__(self, teams: list[Team], games: list[Game], model: EloModel,
+    def __init__(self, teams: list[Team], games: list[Game], rater,
                  season: int, config: SimConfig | None = None):
+        """rater: a fitted rater from raters.py. games: this season's schedule and results."""
         self.teams = teams
         self.abbrevs = [t.abbrev for t in teams]
         self.idx = {a: i for i, a in enumerate(self.abbrevs)}
-        self.model = model
+        self.rater = rater
         self.season = season
         self.cfg = config or SimConfig()
         self.rng = np.random.default_rng(self.cfg.seed)
@@ -124,6 +119,9 @@ class Simulator:
                      and not g.is_final and g.home in self.idx and g.away in self.idx]
         self.rem_home = np.array([self.idx[g.home] for g in remaining], dtype=int)
         self.rem_away = np.array([self.idx[g.away] for g in remaining], dtype=int)
+        n_reg = sum(1 for g in games if g.season == season and g.game_type == 2)
+        # share of the season still to come (regular season + about 1/8 extra for playoffs)
+        self.horizon = (len(remaining) + 0.125 * n_reg) / (1.125 * n_reg) if n_reg else 1.0
         self.playoff_games_played = sum(1 for g in games if g.season == season
                                         and g.game_type == 3 and g.is_final)
 
@@ -139,22 +137,18 @@ class Simulator:
 
     # ------------------------------------------------------------ season
 
-    def _draw_ratings(self) -> np.ndarray:
-        base = np.array([self.model.rating(a) for a in self.abbrevs])
-        n = self.cfg.n_sims
-        if self.cfg.rating_sd > 0:
-            return base + self.rng.normal(0, self.cfg.rating_sd, size=(n, len(base)))
-        return np.tile(base, (n, 1))
-
-    def _simulate_regular_season(self, R: np.ndarray):
-        n, n_teams = R.shape
+    def _simulate_regular_season(self, D, n: int):
+        n_teams = len(self.abbrevs)
         points = np.tile(self.points0, (n, 1))
         reg_wins = np.tile(self.reg_wins0, (n, 1))
         if len(self.rem_home):
             h, a = self.rem_home, self.rem_away
-            p_home = _p_win(R[:, h], R[:, a], self.model.config.home_ice)
-            home_win = self.rng.random(p_home.shape) < p_home
-            extra = self.rng.random(p_home.shape) < self.cfg.ot_rate
+            if hasattr(self.rater, "simulate_games"):      # e.g. ratings that update as games are played
+                home_win, extra = self.rater.simulate_games(D, h, a, self.rng)
+            else:
+                p_home, p_extra = self.rater.probs(D, h, a, per_sim=False)
+                home_win = self.rng.random(p_home.shape) < p_home
+                extra = self.rng.random(p_home.shape) < p_extra
             H = np.zeros((len(h), n_teams)); H[np.arange(len(h)), h] = 1
             A = np.zeros((len(a), n_teams)); A[np.arange(len(a)), a] = 1
             hw, aw, ex = home_win.astype(float), (~home_win).astype(float), extra.astype(float)
@@ -166,18 +160,18 @@ class Simulator:
 
     # ------------------------------------------------------------ playoffs
 
-    def _series(self, R, key, a, b):
+    def _series(self, D, key, a, b):
         """Play a series between team-index arrays a and b (one per sim). Returns winners."""
         rows = np.arange(len(a))
         a_hi = key[rows, a] >= key[rows, b]
         hi = np.where(a_hi, a, b)
         lo = np.where(a_hi, b, a)
-        r_hi, r_lo = R[rows, hi], R[rows, lo]
-        bonus = self.model.config.playoff_home_ice
-        p = series_win_prob(_p_win(r_hi, r_lo, bonus), _p_win(r_hi, r_lo, -bonus))
+        p_home, _ = self.rater.probs(D, hi, lo, per_sim=True, playoff=True)
+        p_lo_home, _ = self.rater.probs(D, lo, hi, per_sim=True, playoff=True)
+        p = series_win_prob(p_home, 1 - p_lo_home)
         return np.where(self.rng.random(len(a)) < p, hi, lo)
 
-    def _conference_bracket(self, R, key, divs, made, won1, won2):
+    def _conference_bracket(self, D, key, divs, made, won1, won2):
         n = key.shape[0]
         rows = np.arange(n)
         seeds = []
@@ -201,19 +195,19 @@ class Simulator:
 
         side_winners = []
         for d, opp in ((d1, opp1), (d2, opp2)):
-            w_a = self._series(R, key, d[:, 0], opp)
-            w_b = self._series(R, key, d[:, 1], d[:, 2])
+            w_a = self._series(D, key, d[:, 0], opp)
+            w_b = self._series(D, key, d[:, 1], d[:, 2])
             won1[rows, w_a] = True
             won1[rows, w_b] = True
-            w = self._series(R, key, w_a, w_b)
+            w = self._series(D, key, w_a, w_b)
             won2[rows, w] = True
             side_winners.append(w)
-        return self._series(R, key, side_winners[0], side_winners[1])
+        return self._series(D, key, side_winners[0], side_winners[1])
 
-    def run(self) -> SimResult:
-        R = self._draw_ratings()
-        points, key = self._simulate_regular_season(R)
-        n, n_teams = points.shape
+    def _run_chunk(self, n):
+        D = self.rater.draw(self.abbrevs, n, self.rng, self.horizon)
+        points, key = self._simulate_regular_season(D, n)
+        n_teams = points.shape[1]
         rows = np.arange(n)
         made = np.zeros((n, n_teams), bool)
         won1 = np.zeros_like(made)
@@ -221,13 +215,23 @@ class Simulator:
         won3 = np.zeros_like(made)
         champs = []
         for conf, divs in self.conferences.items():
-            c = self._conference_bracket(R, key, divs, made, won1, won2)
+            c = self._conference_bracket(D, key, divs, made, won1, won2)
             won3[rows, c] = True
             champs.append(c)
         if len(champs) != 2:
             raise ValueError("expected exactly two conferences")
-        cup = self._series(R, key, champs[0], champs[1])
+        cup = self._series(D, key, champs[0], champs[1])
         won_cup = np.zeros_like(made)
         won_cup[rows, cup] = True
-        return SimResult(self.abbrevs, made.mean(0), won1.mean(0), won2.mean(0),
-                         won3.mean(0), won_cup.mean(0), points.mean(0))
+        return [x.sum(0) for x in (made, won1, won2, won3, won_cup, points)]
+
+    def run(self) -> SimResult:
+        total = None
+        left = self.cfg.n_sims
+        while left > 0:
+            n = min(self.cfg.chunk, left)
+            part = self._run_chunk(n)
+            total = part if total is None else [t + p for t, p in zip(total, part)]
+            left -= n
+        avg = [t / self.cfg.n_sims for t in total]
+        return SimResult(self.abbrevs, *avg)

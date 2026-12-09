@@ -3,3 +3,5 @@ __pycache__/
 data/
 output/
 .pytest_cache/
+site/
+.venv-build/

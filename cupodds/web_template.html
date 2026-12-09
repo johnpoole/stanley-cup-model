@@ -137,7 +137,7 @@ footer { color: var(--text-secondary); font-size: 12px; margin-top: 18px; line-h
   <div class="grid2">
     <div class="card">
       <h2>Chance of winning the Cup</h2>
-      <div class="sub" id="bar-sub">Share of simulated seasons each team wins it all.</div>
+      <div class="sub" id="bar-sub">Share of simulated seasons each team wins it all. Whiskers show the 80% range: how much the chance could move given how unsure we are of each team's true strength.</div>
       <div class="legend" id="bar-legend"></div>
       <div id="bars"></div>
     </div>
@@ -199,6 +199,8 @@ function showTip(ev, team) {
     const extra = state.src === "edge" && k !== "playoffs" ? ` <span style="opacity:.65">(default ${pct(base[k])})</span>` : "";
     h += `<div class="row"><span>${lab}</span><span>${pct(r[k])}${extra}</span></div>`;
   }
+  if (r.cup_hi !== undefined)
+    h += `<div class="row"><span>Cup, 80% range</span><span>${pct(r.cup_lo)} to ${pct(r.cup_hi)}</span></div>`;
   tip.innerHTML = h; tip.style.opacity = 1; moveTip(ev);
 }
 function moveTip(ev) {
@@ -237,6 +239,8 @@ function render() {
     leg.append("span").html(`<i class="sw" style="background:var(--series-2)"></i>With tracking data`);
     leg.append("span").html(`<i class="tick-sw"></i>Default`);
   } else leg.html("");
+  if (cur[teams[0]] && cur[teams[0]].cup_hi !== undefined)
+    leg.append("span").html(`<svg width="22" height="10"><line x1="2" x2="20" y1="5" y2="5" stroke="currentColor" stroke-width="1.5"/><line x1="2" x2="2" y1="1" y2="9" stroke="currentColor" stroke-width="1.5"/><line x1="20" x2="20" y1="1" y2="9" stroke="currentColor" stroke-width="1.5"/></svg>80% range`);
 
   drawBars(teams, cur);
   drawHeat(teams, cur);
@@ -247,7 +251,8 @@ function drawBars(teams, cur) {
   const el = document.getElementById("bars");
   const W = el.clientWidth, m = { t: 22, r: 46, b: 6, l: 44 };
   const H = m.t + m.b + teams.length * ROW;
-  const max = d3.max(Object.values(DATA.edge || {}).concat(Object.values(DATA.default)), d => d.cup);
+  const max = d3.max(Object.values(DATA.edge || {}).concat(Object.values(DATA.default)), d => Math.max(d.cup, d.cup_hi ?? 0));
+  const hasRange = cur[teams[0]] && cur[teams[0]].cup_hi !== undefined;
   const x = d3.scaleLinear().domain([0, Math.max(0.05, max)]).nice().range([m.l, W - m.r]);
   const y = d3.scaleBand().domain(teams).range([m.t, H - m.b]).paddingInner(0.28);
   const svg = d3.select(el).html("").append("svg").attr("width", W).attr("height", H).attr("role", "img")
@@ -269,12 +274,21 @@ function drawBars(teams, cur) {
     const x0 = x(0), x1 = Math.max(x0 + 1, x(cur[d].cup)), h = y.bandwidth(), r = Math.min(4, x1 - x0, h / 2);
     return `M${x0},0H${x1 - r}Q${x1},0 ${x1},${r}V${h - r}Q${x1},${h} ${x1 - r},${h}H${x0}Z`;
   });
+  if (hasRange) {
+    const mid = y.bandwidth() / 2, ink = css("--text-secondary");
+    g.append("line").attr("x1", d => x(cur[d].cup_lo)).attr("x2", d => x(cur[d].cup_hi))
+      .attr("y1", mid).attr("y2", mid).attr("stroke", ink).attr("stroke-width", 1.5);
+    for (const k of ["cup_lo", "cup_hi"])
+      g.append("line").attr("x1", d => x(cur[d][k])).attr("x2", d => x(cur[d][k]))
+        .attr("y1", mid - 4).attr("y2", mid + 4).attr("stroke", ink).attr("stroke-width", 1.5);
+  }
   if (state.src === "edge") {
     g.append("rect").attr("x", d => x(DATA.default[d].cup) - 1).attr("y", -3).attr("width", 2)
       .attr("height", y.bandwidth() + 6).attr("fill", css("--text-primary")).attr("stroke", css("--surface-1")).attr("stroke-width", 1);
   }
   g.append("text").attr("class", "muted").attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
-    .attr("x", d => Math.max(x(cur[d].cup), state.src === "edge" ? x(DATA.default[d].cup) : 0) + 6)
+    .attr("x", d => Math.max(x(cur[d].cup), state.src === "edge" ? x(DATA.default[d].cup) : 0,
+                             hasRange ? x(cur[d].cup_hi) : 0) + 6)
     .style("font-variant-numeric", "tabular-nums").text(d => pct(cur[d].cup));
 }
 

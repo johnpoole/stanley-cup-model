@@ -144,10 +144,13 @@ def cmd_simulate(args):
     print(f"Season {season}, model {args.model}: {len(sim.rem_home)} regular season games left, "
           f"{args.sims:,} simulations\n")
     rows = sim.run().table()
-    print(f"{'Team':5s} {'Pts':>6s} {'Playoffs':>9s} {'Rd 2':>7s} {'Conf F':>7s} {'Final':>7s} {'Cup':>7s}")
+    has_range = "cup_lo" in rows[0]
+    print(f"{'Team':5s} {'Pts':>6s} {'Playoffs':>9s} {'Rd 2':>7s} {'Conf F':>7s} {'Final':>7s} {'Cup':>7s}"
+          + ("   Cup 80% range" if has_range else ""))
     for r in rows:
         print(f"{r['team']:5s} {r['proj_points']:6.1f} {r['playoffs']:9.1%} {r['round2']:7.1%} "
-              f"{r['conf_final']:7.1%} {r['cup_final']:7.1%} {r['cup']:7.1%}")
+              f"{r['conf_final']:7.1%} {r['cup_final']:7.1%} {r['cup']:7.1%}"
+              + (f"   {r['cup_lo']:5.1%} - {r['cup_hi']:5.1%}" if has_range else ""))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("w", newline="") as fh:
@@ -377,6 +380,24 @@ def cmd_edge_test(args):
     edge.print_playoff_test(res)
 
 
+def cmd_xg_test(args):
+    from . import xg
+    teams_by_season, games = load_all(args.data_dir)
+    seasons = _backtest_seasons(games, args)
+    params = load_params(args)
+    records = xg.Records(xg.load_moneypuck(args.data_dir))
+    print(f"xG / goaltending test over {', '.join(map(str, seasons))} "
+          f"(half-life {args.half_life:g} days). Data: MoneyPuck.com")
+    if args.what in ("games", "both"):
+        res = xg.game_test(games, records, seasons, params, args.half_life)
+        xg.print_game_test(res)
+    if args.what in ("seasons", "both"):
+        fracs = [float(x) for x in args.fracs.split(",")]
+        out = xg.season_test(teams_by_season, games, records, seasons, fracs, params,
+                             half_life=args.half_life, n_sims=args.sims)
+        xg.print_season_test(out, fracs)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="cupodds", description="Stanley Cup odds from Elo + Monte Carlo")
     p.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -468,6 +489,14 @@ def main(argv=None):
     et.add_argument("--model", default="elo", choices=["elo", "blend"])
     et.add_argument("--sims", type=int, default=5000)
     et.set_defaults(func=cmd_edge_test)
+
+    xt = sub.add_parser("xg-test", help="test MoneyPuck expected goals and goaltending")
+    xt.add_argument("--seasons", help="comma list (default: as backtest)")
+    xt.add_argument("--what", choices=["games", "seasons", "both"], default="both")
+    xt.add_argument("--fracs", default="0,0.25,0.5,0.75")
+    xt.add_argument("--sims", type=int, default=3000)
+    xt.add_argument("--half-life", type=float, default=180.0)
+    xt.set_defaults(func=cmd_xg_test)
 
     args = p.parse_args(argv)
     args.func(args)

@@ -33,6 +33,12 @@ class SimConfig:
     n_sims: int = 20_000
     seed: int | None = 42
     chunk: int = 2_000           # simulations per batch (bounds memory use)
+    # Confidence ranges: simulations come in groups of this size that share one draw of
+    # team strengths. The spread of results between groups (minus the coin-flip noise
+    # inside each group) shows how much the odds depend on how good teams really are.
+    # 0 turns ranges off.
+    group_size: int = 100
+    range_z: float = 1.2816      # 80% range (10th to 90th percentile)
 
 
 @dataclass
@@ -44,11 +50,12 @@ class SimResult:
     win_conference: np.ndarray
     win_cup: np.ndarray
     mean_points: np.ndarray
+    ranges: dict | None = None   # column -> (low, high) arrays, if computed
 
     def table(self) -> list[dict]:
         rows = []
         for i, t in enumerate(self.teams):
-            rows.append({
+            row = {
                 "team": t,
                 "proj_points": round(float(self.mean_points[i]), 1),
                 "playoffs": float(self.make_playoffs[i]),
@@ -56,8 +63,24 @@ class SimResult:
                 "conf_final": float(self.win_round2[i]),
                 "cup_final": float(self.win_conference[i]),
                 "cup": float(self.win_cup[i]),
-            })
+            }
+            for col, (lo, hi) in (self.ranges or {}).items():
+                row[f"{col}_lo"] = float(lo[i])
+                row[f"{col}_hi"] = float(hi[i])
+            rows.append(row)
         return sorted(rows, key=lambda r: (-r["cup"], -r["proj_points"]))
+
+
+def _repeat(D, k: int, m: int):
+    """Repeat each of k strength draws m times (keys starting with _ are shared, not per draw)."""
+    if isinstance(D, dict):
+        return {key: (v if key.startswith("_") else _repeat(v, k, m)) for key, v in D.items()}
+    if isinstance(D, np.ndarray) and D.ndim >= 1 and D.shape[0] == k:
+        return np.repeat(D, m, axis=0)
+    return D
+
+
+RANGE_COLS = ("playoffs", "round2", "conf_final", "cup_final", "cup")
 
 
 def current_standings(teams: list[Team], games: list[Game], season: int):
@@ -205,7 +228,12 @@ class Simulator:
         return self._series(D, key, side_winners[0], side_winners[1])
 
     def _run_chunk(self, n):
-        D = self.rater.draw(self.abbrevs, n, self.rng, self.horizon)
+        m = self.cfg.group_size
+        if m and n % m == 0:
+            k = n // m
+            D = _repeat(self.rater.draw(self.abbrevs, k, self.rng, self.horizon), k, m)
+        else:
+            D = self.rater.draw(self.abbrevs, n, self.rng, self.horizon)
         points, key = self._simulate_regular_season(D, n)
         n_teams = points.shape[1]
         rows = np.arange(n)
@@ -223,15 +251,33 @@ class Simulator:
         cup = self._series(D, key, champs[0], champs[1])
         won_cup = np.zeros_like(made)
         won_cup[rows, cup] = True
-        return [x.sum(0) for x in (made, won1, won2, won3, won_cup, points)]
+        levels = (made, won1, won2, won3, won_cup)
+        groups = None
+        if m and n % m == 0:
+            groups = [x.reshape(n // m, m, -1).mean(1) for x in levels]
+        return [x.sum(0) for x in (*levels, points)], groups
 
     def run(self) -> SimResult:
-        total = None
+        m = self.cfg.group_size
+        chunk = max(m, self.cfg.chunk - self.cfg.chunk % m) if m else self.cfg.chunk
+        total, groups = None, []
         left = self.cfg.n_sims
         while left > 0:
-            n = min(self.cfg.chunk, left)
-            part = self._run_chunk(n)
+            n = min(chunk, left)
+            part, g = self._run_chunk(n)
             total = part if total is None else [t + p for t, p in zip(total, part)]
+            if g is not None:
+                groups.append(g)
             left -= n
         avg = [t / self.cfg.n_sims for t in total]
-        return SimResult(self.abbrevs, *avg)
+        ranges = None
+        if m and sum(len(g[0]) for g in groups) >= 20:
+            ranges = {}
+            for j, col in enumerate(RANGE_COLS):
+                G = np.concatenate([g[j] for g in groups])        # (groups, teams)
+                p = G.mean(0)
+                # between-group variance minus the binomial noise within a group
+                var = np.maximum(G.var(0, ddof=1) - p * (1 - p) / m, 0.0)
+                half = self.cfg.range_z * np.sqrt(var)
+                ranges[col] = (np.clip(avg[j] - half, 0, 1), np.clip(avg[j] + half, 0, 1))
+        return SimResult(self.abbrevs, *avg, ranges=ranges)

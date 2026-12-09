@@ -109,8 +109,16 @@ def fetch_edge(seasons: list[int], data_dir: Path) -> None:
     session = requests.Session()
     session.headers["User-Agent"] = "cupodds/0.1 (personal research)"
     ids = _team_ids(session)
+    latest = max(seasons)
 
     for season in seasons:
+        path = data_dir / f"edge_{season}_2.json"
+        if season != latest and path.exists():
+            # Only a copy fetched after that season's regular season ended is final.
+            fetched = json.loads(path.read_text())["fetched"]
+            if fetched >= f"{season % 10000}-07-01":
+                print(f"  {season}: cached")
+                continue
         teams = {}
         for abbrev in _season_abbrevs(data_dir, season):
             key = ALIASES.get(abbrev, abbrev)
@@ -119,7 +127,6 @@ def fetch_edge(seasons: list[int], data_dir: Path) -> None:
             teams[key] = _parse(_detail(session, ids, abbrev, season), abbrev, season)
         payload = {"season": season, "game_type": 2, "fetched": today, "teams": teams}
         text = json.dumps(payload, indent=1)
-        path = data_dir / f"edge_{season}_2.json"
         path.write_text(text)
         (snap_dir / f"edge_{season}_2_{today}.json").write_text(text)
         oz = [t["oz_pct_es"] for t in teams.values()]

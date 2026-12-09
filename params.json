@@ -13,5 +13,9 @@
   },
   "blend": {
     "weight_poisson": 0.1
+  },
+  "xg": {
+    "weight": 20,
+    "half_life_days": 180
   }
 }

@@ -215,10 +215,13 @@ def cmd_web(args):
         "edge": edge_odds,
         "footnote": (
             "Default forecast: Elo ratings (90%) blended with a goals model (10%), "
-            "with the rest of the season and the playoff bracket simulated many times. "
+            "adjusted for each team's 5-on-5 expected-goals share (shrunk toward average "
+            "by how many games back it), with the rest of the season and the playoff "
+            "bracket simulated many times. "
             "\"With tracking data\" adds NHL EDGE zone time and high-danger shots as a "
             "playoff-only boost. It is experimental and not yet trusted."
-            " Data: NHL API, personal non-commercial use."),
+            " Data: NHL API, personal non-commercial use. Expected goals data from "
+            "<a href=\"https://moneypuck.com\">MoneyPuck.com</a>."),
     }
     template = (Path(__file__).parent / "web_template.html").read_text(encoding="utf-8")
     payload = json.dumps(data).replace("</", "<\\/")

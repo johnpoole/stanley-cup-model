@@ -35,6 +35,14 @@ jobs:
         run: |
           python -m cupodds fetch --seasons 13
           python -m cupodds fetch-edge
+      - name: Download MoneyPuck team game-by-game data (expected goals; credit MoneyPuck.com)
+        run: |
+          mkdir -p data/moneypuck
+          curl -fsSL --retry 3 -o data/moneypuck/all_teams.new \
+            https://moneypuck.com/moneypuck/playerData/careers/gameByGame/all_teams.csv \
+            && mv data/moneypuck/all_teams.new data/moneypuck/all_teams.csv \
+            || echo "MoneyPuck download failed; using the cached copy"
+          test -s data/moneypuck/all_teams.csv
       - name: Simulate
         run: |
           python -m cupodds --params params.json simulate --model blend --out output/cup_odds.csv
